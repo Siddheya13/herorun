@@ -11,7 +11,9 @@
   const QUESTIONS_PER_DAY = 7;
   const TIME_LIMIT = 25;
   const MAX_DAILY_DIST = QUESTIONS_PER_DAY * 1000; // 7,000m
-  const STORAGE_KEY = "heroRun_progress";
+  const EPOCH_UTC_DAY = Math.floor(Date.UTC(2026, 0, 1) / 86400000);
+  const SHARE_URL = "https://playherorun.vercel.app";
+  const STORAGE_KEY = "heroRun_progress_v2";
   const PREFS_KEY = "heroRun_prefs";
   const STREAK_KEY = "heroRun_streak";
 
@@ -94,26 +96,39 @@
     };
   }
 
-  function getDaySeed() {
-    const now = new Date();
-    const dateStr = `${now.getFullYear()}-${now.getMonth()}-${now.getDate()}`;
-    let hash = 0;
-    for (let i = 0; i < dateStr.length; i++) {
-      hash = (hash << 5) - hash + dateStr.charCodeAt(i);
-      hash |= 0;
-    }
-    return hash;
+  function getDayNumber() {
+    return Math.floor(Date.now() / 86400000) - EPOCH_UTC_DAY;
+  }
+
+  function getUTCDateKey(offsetDays = 0) {
+    const d = new Date(Date.now() + offsetDays * 86400000);
+    const y = d.getUTCFullYear();
+    const m = String(d.getUTCMonth() + 1).padStart(2, "0");
+    const day = String(d.getUTCDate()).padStart(2, "0");
+    return `${y}-${m}-${day}`;
   }
 
   function getTodayKey() {
-    const d = new Date();
-    return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
+    return getUTCDateKey(0);
   }
 
   function getYesterdayKey() {
-    const d = new Date();
-    d.setDate(d.getDate() - 1);
+    return getUTCDateKey(-1);
+  }
+
+  function getLegacyLocalDateKey(offsetDays = 0) {
+    const d = new Date(Date.now() + offsetDays * 86400000);
     return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
+  }
+
+  function formatCountdownToUTCMidnight() {
+    const now = Date.now();
+    const nextMidnight = (Math.floor(now / 86400000) + 1) * 86400000;
+    const sec = Math.max(0, Math.floor((nextMidnight - now) / 1000));
+    const h = String(Math.floor(sec / 3600)).padStart(2, "0");
+    const m = String(Math.floor((sec % 3600) / 60)).padStart(2, "0");
+    const s = String(sec % 60).padStart(2, "0");
+    return `${h}:${m}:${s}`;
   }
 
   function shuffleWithSeed(arr, rng) {
@@ -313,13 +328,14 @@
 
   // ─── State ───
   const state = {
-    dailySeed: getDaySeed(),
+    activeDateKey: getTodayKey(),
     todaysPrompts: [],
     currentQuestion: 0,
     results: [],
     totalDist: 0,
     completed: false,
     timerInterval: null,
+    countdownInterval: null,
     timerEndTime: 0,
     lastTickSec: TIME_LIMIT,
     isSubmitting: false,
@@ -958,10 +974,12 @@
       const raw = localStorage.getItem(STREAK_KEY);
       if (raw) {
         const parsed = JSON.parse(raw);
-        const today = getTodayKey();
-        const yesterday = getYesterdayKey();
-        if (parsed.lastDate === today || parsed.lastDate === yesterday) {
-          state.streak = parsed;
+        const validToday = new Set([getTodayKey(), getLegacyLocalDateKey(0)]);
+        const validYesterday = new Set([getYesterdayKey(), getLegacyLocalDateKey(-1)]);
+        if (validToday.has(parsed.lastDate)) {
+          state.streak = { count: Number(parsed.count) || 0, lastDate: getTodayKey() };
+        } else if (validYesterday.has(parsed.lastDate)) {
+          state.streak = { count: Number(parsed.count) || 0, lastDate: getYesterdayKey() };
         }
       }
     } catch (e) {}
@@ -983,7 +1001,7 @@
     if (el) el.textContent = `STK ${state.streak.count}`;
   }
 
-  // ─── Init ───
+  // ─── Init & Non-Repeating Daily Cycle ───
   function init() {
     loadPrefs();
     loadStreak();
@@ -993,13 +1011,89 @@
     flashRunner.init();
     updateDistanceUI(true);
     updateTitleButton();
+    startMidnightCountdown();
     bindEvents();
   }
 
+  function getShuffledCycleDeck(cycle) {
+    const seed = (Math.imul(cycle, 2654435761) ^ 0x9e3779b9) >>> 0;
+    return shuffleWithSeed(PROMPTS, seededRNG(seed));
+  }
+
+  function getSafeCycleDeck(cycle) {
+    const daysPerCycle = Math.max(1, Math.floor(PROMPTS.length / QUESTIONS_PER_DAY));
+    const deck = getShuffledCycleDeck(cycle);
+
+    if (cycle > 0 && daysPerCycle >= 2) {
+      const prevDeck = getShuffledCycleDeck(cycle - 1);
+      const prevLastStart = (daysPerCycle - 1) * QUESTIONS_PER_DAY;
+      const prevLastSet = new Set(
+        prevDeck.slice(prevLastStart, prevLastStart + QUESTIONS_PER_DAY).map((p) => p.question)
+      );
+      let swapIdx = QUESTIONS_PER_DAY;
+      for (let i = 0; i < QUESTIONS_PER_DAY; i++) {
+        if (prevLastSet.has(deck[i].question)) {
+          while (swapIdx < deck.length && prevLastSet.has(deck[swapIdx].question)) {
+            swapIdx++;
+          }
+          if (swapIdx < deck.length) {
+            [deck[i], deck[swapIdx]] = [deck[swapIdx], deck[i]];
+            swapIdx++;
+          }
+        }
+      }
+    }
+    return deck;
+  }
+
+  function getPromptsForDay(dayNumber) {
+    const daysPerCycle = Math.max(1, Math.floor(PROMPTS.length / QUESTIONS_PER_DAY));
+    const cycle = Math.floor(dayNumber / daysPerCycle);
+    const dayInCycle = ((dayNumber % daysPerCycle) + daysPerCycle) % daysPerCycle;
+    const deck = getSafeCycleDeck(cycle);
+    const start = dayInCycle * QUESTIONS_PER_DAY;
+    return deck.slice(start, start + QUESTIONS_PER_DAY);
+  }
+
   function generateDailyPrompts() {
-    const rng = seededRNG(state.dailySeed);
-    const shuffled = shuffleWithSeed(PROMPTS, rng);
-    state.todaysPrompts = shuffled.slice(0, QUESTIONS_PER_DAY);
+    state.activeDateKey = getTodayKey();
+    state.todaysPrompts = getPromptsForDay(getDayNumber());
+  }
+
+  function refreshCountdownUI() {
+    const formatted = formatCountdownToUTCMidnight();
+    const summaryEl = $("next-run-countdown");
+    const titleEl = $("title-countdown");
+    if (summaryEl) {
+      summaryEl.innerHTML = `NEXT RUN IN <strong>${formatted}</strong> UTC`;
+    }
+    if (titleEl) {
+      titleEl.style.display = state.completed ? "inline-block" : "none";
+      titleEl.innerHTML = `NEXT RUN IN <strong>${formatted}</strong> UTC`;
+    }
+  }
+
+  function startMidnightCountdown() {
+    clearInterval(state.countdownInterval);
+    const updateClock = () => {
+      const currentKey = getTodayKey();
+      if (currentKey !== state.activeDateKey && !screens.game.classList.contains("active") && !state.isTraversing) {
+        state.results = [];
+        state.totalDist = 0;
+        state.completed = false;
+        state.currentQuestion = 0;
+        generateDailyPrompts();
+        loadStreak();
+        updateDistanceUI(true);
+        updateTitleButton();
+        showScreen("title");
+      }
+
+      refreshCountdownUI();
+    };
+
+    updateClock();
+    state.countdownInterval = setInterval(updateClock, 1000);
   }
 
   // ─── Persistence ───
@@ -1041,6 +1135,7 @@
     } else {
       btn.textContent = "START DAILY RUN";
     }
+    refreshCountdownUI();
   }
 
   // ─── Screen Management ───
@@ -1465,12 +1560,13 @@
 
   // ─── Share Card ───
   function generateShareCard(rank) {
-    const dayNum = Math.floor((Date.now() - new Date("2024-01-01").getTime()) / 86400000);
+    const dayNum = getDayNumber() + 1;
     const dots = state.results.map((r) => TIER_DATA[r.rarity].emoji).join("");
     let card = `HERO RUN #${dayNum}\n`;
     card += `City Run: ${state.totalDist.toLocaleString()}m / ${MAX_DAILY_DIST.toLocaleString()}m\n`;
     card += `Rank: ${rank.name} | Streak: ${state.streak.count}\n\n`;
-    card += dots;
+    card += `${dots}\n`;
+    card += SHARE_URL;
     $("share-card").textContent = card;
   }
 

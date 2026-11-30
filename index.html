@@ -4,6 +4,13 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>HERO RUN — Daily Marvel &amp; DC Trivia</title>
+    <meta name="description" content="A daily 7-prompt Marvel &amp; DC trivia game. The rarer your answer, the farther The Flash sprints across the city.">
+    <meta property="og:title" content="HERO RUN — Daily Marvel &amp; DC Trivia">
+    <meta property="og:description" content="7 daily prompts • 25s each. Think rare to sprint farther across the Marvel &amp; DC city sectors.">
+    <meta property="og:type" content="website">
+    <meta property="og:url" content="https://playherorun.vercel.app/">
+    <meta name="theme-color" content="#080a0f">
+    <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' shape-rendering='crispEdges'%3E%3Crect width='16' height='16' fill='%23080a0f'/%3E%3Crect x='7' y='1' width='5' height='2' fill='%23eab308'/%3E%3Crect x='6' y='3' width='5' height='2' fill='%23eab308'/%3E%3Crect x='4' y='5' width='7' height='2' fill='%23eab308'/%3E%3Crect x='5' y='7' width='6' height='2' fill='%23c81e2b'/%3E%3Crect x='7' y='7' width='4' height='2' fill='%23eab308'/%3E%3Crect x='6' y='9' width='4' height='3' fill='%23eab308'/%3E%3Crect x='5' y='12' width='3' height='3' fill='%23eab308'/%3E%3C/svg%3E">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@500;600;700&family=Press+Start+2P&family=Silkscreen:wght@400;700&display=swap" rel="stylesheet">
@@ -793,6 +800,18 @@
             color: var(--text-muted);
         }
         .daily-actions { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; }
+        .next-run-pill {
+            font-family: var(--font-pixel-ui);
+            font-size: 0.7rem;
+            color: var(--text-muted);
+            background: #0b0e16;
+            border: 1px solid var(--border-steel);
+            padding: 5px 12px;
+            margin-top: 10px;
+            display: inline-block;
+            letter-spacing: 1px;
+        }
+        .next-run-pill strong { color: var(--accent-gold-bright); }
 
         /* ===== COLORBLIND MODE ===== */
         body.cb-mode {
@@ -867,6 +886,7 @@
                         <span class="badge dc">DC</span>
                     </div>
                     <button id="btn-play" class="btn-arcade">START DAILY RUN</button>
+                    <div><span id="title-countdown" class="next-run-pill" style="display:none"></span></div>
                     <div class="tier-legend">
                         <span class="tier-mini" style="color:var(--tier-common)">● 200m</span>
                         <span class="tier-mini" style="color:var(--tier-uncommon)">◆ 400m</span>
@@ -934,6 +954,7 @@
                         <button id="btn-share" class="btn-arcade gold" style="padding: 12px 20px; font-size: 0.7rem;">COPY SCORECARD</button>
                         <button id="btn-back-title" class="btn-arcade subtle">HOME</button>
                     </div>
+                    <div><span id="next-run-countdown" class="next-run-pill">NEXT RUN IN <strong>--:--:--</strong> UTC</span></div>
                 </div>
             </div>
         </main>
